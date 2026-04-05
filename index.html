@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="GOD PUSH">
+
+<link rel="apple-touch-icon" href="https://cdn-icons-png.flaticon.com/512/179/179386.png">
+
+    <title>Ultimate Canva Clone - LINE Sticker 320px</title>
+    <script src="https://ajax.googleapis.com/ajax/libs/webfont/1.6.26/webfont.js"></script>
+    <style>
+        body { text-align: center; background: #1a1a1a; color: white; font-family: sans-serif; margin: 0; padding: 10px; touch-action: none; }
+        .panel { background: #333; padding: 15px; border-radius: 12px; margin-bottom: 10px; display: inline-block; text-align: left; max-width: 90vw; box-shadow: 0 4px 15px rgba(0,0,0,0.5); }
+        .row { margin-bottom: 10px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; border-bottom: 1px solid #444; padding-bottom: 8px; }
+        canvas { 
+            border: 2px solid #00d1b2; cursor: crosshair; max-width: 90vw; 
+            background-image: linear-gradient(45deg, #222 25%, transparent 25%, transparent 75%, #222 75%), 
+                              linear-gradient(45deg, #222 25%, transparent 25%, transparent 75%, #222 75%);
+            background-size: 20px 20px; background-position: 0 0, 10px 10px; background-color: #333; 
+        }
+        button { padding: 8px 12px; cursor: pointer; border: none; border-radius: 4px; font-weight: bold; }
+        .btn-main { background: #00d1b2; color: white; }
+        .btn-sub { background: #555; color: white; }
+        input, select { padding: 5px; border-radius: 4px; border: 1px solid #555; background: #222; color: white; }
+        label { font-size: 0.8em; color: #00d1b2; font-weight: bold; }
+    </style>
+</head>
+<body>
+
+    <div class="panel">
+        <div class="row">
+            <label>1. 画像:</label>
+            <input type="file" id="upload" accept="image/*">
+            <input type="number" id="wInput" style="width:60px">×<input type="number" id="hInput" style="width:60px">
+            <button class="btn-sub" onclick="resizeWithImage()">リサイズ</button>
+            <button class="btn-sub" style="background:#8e44ad;" onclick="setToLineSize()">LINE(320x320)</button>
+        </div>
+        <div class="row">
+            <label>2. 文字:</label>
+            <input type="text" id="textInput" placeholder="文字を入力" value="New Design">
+            <select id="textFont" onchange="loadGoogleFont(this.value)">
+                <option value="sans-serif">標準ゴシック</option>
+                <option value="Noto Sans JP">Noto Sans JP</option>
+                <option value="Mochiyopop One">もちよポップ</option>
+                <option value="DotGothic16">ドットゴシック</option>
+            </select>
+            <input type="color" id="textColor" value="#ffffff">
+            <input type="checkbox" id="hasStroke" checked><label>白縁</label>
+            <input type="checkbox" id="hasShadow" checked><label>影</label>
+        </div>
+        <div class="row">
+            <label>スタイル:</label>
+            <select id="textStyle">
+                <option value="normal">横書き</option>
+                <option value="vertical">縦書き</option>
+                <option value="arch">アーチ型</option>
+            </select>
+            <input type="checkbox" id="isRainbow"><label>虹色</label>
+            <button class="btn-main" onclick="addNewText()">追加</button>
+<button class="btn-sub" style="background:#d32f2f;" onclick="clearAllTexts()">全消去</button>
+        </div>
+        <div class="row">
+            <button id="undoBtn" class="btn-sub" onclick="undo()">⬅︎ 戻る</button>
+            <button id="redoBtn" class="btn-sub" onclick="redo()">進む ➡︎</button>
+            <button style="background:#e67e22; color:white" onclick="save()">PNG保存</button>
+        </div>
+        <div style="font-size:0.75em; color:#00d1b2;">ドラッグ:移動 / 2本指:拡大・回転 / トリプルタップ:削除 / 背景:透明化</div>
+    </div>
+    <br>
+    <canvas id="canvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        let history = [], redoStack = [];
+        let texts = []; 
+        let baseImage = null;
+
+        let isDragging = false, dragIdx = -1, offsetX, offsetY;
+        let initialDist = 0, initialAngle = 0;
+        let lastTap = 0; 
+        let tapCount = 0; // 追加：タップ回数を数える
+
+        function loadGoogleFont(fontName) {
+            if (fontName === 'sans-serif') return;
+            WebFont.load({ google: { families: [fontName] }, active: render });
+        }
+
+        document.getElementById('upload').onchange = (e) => {
+            const reader = new FileReader();
+            reader.onload = (ev) => {
+                const img = new Image();
+                img.onload = () => {
+                    canvas.width = img.width; canvas.height = img.height;
+                    document.getElementById('wInput').value = img.width;
+                    document.getElementById('hInput').value = img.height;
+                    ctx.drawImage(img, 0, 0);
+                    baseImage = ctx.getImageData(0, 0, canvas.width, canvas.height);
+                    texts = []; saveState();
+                };
+                img.src = ev.target.result;
+            };
+            reader.readAsDataURL(e.target.files[0]);
+        };
+
+        function resizeWithImage() {
+            const nw = parseInt(document.getElementById('wInput').value), nh = parseInt(document.getElementById('hInput').value);
+            if (!nw || !nh || !baseImage) return;
+            const off = document.createElement('canvas');
+            off.width = canvas.width; off.height = canvas.height;
+            off.getContext('2d').putImageData(baseImage, 0, 0);
+            const rx = nw / canvas.width, ry = nh / canvas.height;
+            canvas.width = nw; canvas.height = nh;
+            ctx.drawImage(off, 0, 0, off.width, off.height, 0, 0, nw, nh);
+            baseImage = ctx.getImageData(0, 0, nw, nh);
+            texts.forEach(t => { t.x *= rx; t.y *= ry; t.size *= rx; });
+            render(); saveState();
+        }
+
+        function setToLineSize() {
+            const SIZE = 320;
+            document.getElementById('wInput').value = SIZE;
+            document.getElementById('hInput').value = SIZE;
+            if (!baseImage) {
+                canvas.width = SIZE; canvas.height = SIZE;
+                ctx.clearRect(0, 0, SIZE, SIZE);
+                baseImage = ctx.getImageData(0, 0, SIZE, SIZE);
+                saveState();
+            } else {
+                resizeWithImage();
+            }
+        }
+
+        function addNewText() {
+            const str = document.getElementById('textInput').value;
+            if (!str) return;
+            texts.push({
+                str: str, x: canvas.width / 2, y: canvas.height / 2,
+                color: document.getElementById('textColor').value,
+                font: document.getElementById('textFont').value,
+                size: 80, angle: 0,
+                type: document.getElementById('textStyle').value,
+                isRainbow: document.getElementById('isRainbow').checked,
+                hasStroke: document.getElementById('hasStroke').checked,
+                hasShadow: document.getElementById('hasShadow').checked
+            });
+            render(); saveState();
+        }
+function clearAllTexts() {
+    if (texts.length === 0) return; // すでに空なら何もしない
+    if (confirm("入力した文字をすべて消去しますか？")) {
+        texts = [];      // 文字の配列を空にする
+        render();       // 再描画
+        saveState();    // 履歴に保存（「戻る」で復活できるように）
+    }
+}
+
+        function render() {
+            if (!baseImage) return;
+            ctx.putImageData(baseImage, 0, 0);
+            texts.forEach(t => {
+                ctx.save();
+                ctx.translate(t.x, t.y);
+                ctx.rotate(t.angle);
+                ctx.font = `bold ${t.size}px "${t.font}"`;
+                ctx.textAlign = "center"; ctx.textBaseline = "middle";
+
+                if (t.hasShadow) {
+                    ctx.shadowColor = "rgba(0, 0, 0, 0.7)";
+                    ctx.shadowBlur = 10; ctx.shadowOffsetX = 5; ctx.shadowOffsetY = 5;
+                }
+
+                if (t.isRainbow) {
+                    const grad = ctx.createLinearGradient(-t.size, 0, t.size, 0);
+                    grad.addColorStop(0, "red"); grad.addColorStop(0.5, "yellow"); grad.addColorStop(1, "blue");
+                    ctx.fillStyle = grad;
+                } else { ctx.fillStyle = t.color; }
+
+                ctx.strokeStyle = "white"; ctx.lineWidth = t.size / 10; ctx.lineJoin = "round";
+
+                if (t.type === 'vertical') {
+                    for (let i = 0; i < t.str.length; i++) {
+                        let ty = i * t.size * 1.1 - (t.str.length * t.size) / 2;
+                        if (t.hasStroke) ctx.strokeText(t.str[i], 0, ty);
+                        ctx.fillText(t.str[i], 0, ty);
+                    }
+                } else if (t.type === 'arch') {
+                    const radius = t.size * 2;
+                    const angleStep = 0.4;
+                    for (let i = 0; i < t.str.length; i++) {
+                        ctx.save();
+                        let charAngle = (i - (t.str.length - 1) / 2) * angleStep;
+                        ctx.rotate(charAngle); ctx.translate(0, -radius);
+                        if (t.hasStroke) ctx.strokeText(t.str[i], 0, 0);
+                        ctx.fillText(t.str[i], 0, 0);
+                        ctx.restore();
+                    }
+                } else {
+                    if (t.hasStroke) ctx.strokeText(t.str, 0, 0);
+                    ctx.fillText(t.str, 0, 0);
+                }
+                ctx.restore();
+            });
+        }
+
+        function getHitTextIdx(x, y) {
+            for (let i = texts.length - 1; i >= 0; i--) {
+                const t = texts[i];
+                const d = Math.sqrt((x - t.x)**2 + (y - t.y)**2);
+                if (d < t.size * 1.2) return i;
+            }
+            return -1;
+        }
+
+        const handleStart = (e) => {
+            const pos = getPos(e);
+            const touches = e.touches || [];
+            
+            // --- トリプルタップ判定 ---
+const now = Date.now();
+// 前回のタップから300ms以上空いたらリセット、それ以内ならカウントアップ
+if (now - lastTap < 300) {
+    tapCount++;
+} else {
+    tapCount = 1;
+}
+lastTap = now;
+
+// 3回連続（トリプルタップ）かつ、文字の上だったら削除
+if (tapCount === 3) {
+    const idx = getHitTextIdx(pos.x, pos.y);
+    if (idx !== -1) { 
+        texts.splice(idx, 1); 
+        render(); 
+        saveState(); 
+        tapCount = 0; // 削除したらリセット
+        return; 
+    }
+    tapCount = 0; // 3回叩いたらリセット
+}
+
+            dragIdx = getHitTextIdx(pos.x, pos.y);
+            if (dragIdx !== -1) {
+                isDragging = true;
+                offsetX = pos.x - texts[dragIdx].x;
+                offsetY = pos.y - texts[dragIdx].y;
+                if (touches.length === 2) {
+                    const dx = touches[0].clientX - touches[1].clientX;
+                    const dy = touches[0].clientY - touches[1].clientY;
+                    initialDist = Math.sqrt(dx*dx + dy*dy);
+                    initialAngle = Math.atan2(dy, dx) - texts[dragIdx].angle;
+                }
+            } else if (touches.length < 2) {
+                magicErase(pos.x, pos.y);
+            }
+        };
+
+        const handleMove = (e) => {
+            if (!isDragging || dragIdx === -1) return;
+            const pos = getPos(e);
+            const touches = e.touches || [];
+
+            if (touches.length === 2) {
+                const dx = touches[0].clientX - touches[1].clientX;
+                const dy = touches[0].clientY - touches[1].clientY;
+                const dist = Math.sqrt(dx*dx + dy*dy);
+                const angle = Math.atan2(dy, dx);
+                
+                if (initialDist > 0) {
+                    texts[dragIdx].size *= (dist / initialDist);
+                    texts[dragIdx].angle = angle - initialAngle;
+                }
+                initialDist = dist;
+            }
+            texts[dragIdx].x = pos.x - offsetX;
+            texts[dragIdx].y = pos.y - offsetY;
+            render();
+        };
+
+        const handleEnd = () => { if (isDragging) saveState(); isDragging = false; dragIdx = -1; initialDist = 0; };
+
+        canvas.addEventListener('mousedown', handleStart);
+        canvas.addEventListener('touchstart', (e) => { e.preventDefault(); handleStart(e); }, {passive: false});
+        window.addEventListener('mousemove', handleMove);
+        window.addEventListener('touchmove', (e) => { if(isDragging) e.preventDefault(); handleMove(e); }, {passive: false});
+        window.addEventListener('mouseup', handleEnd);
+        window.addEventListener('touchend', handleEnd);
+
+        canvas.ondblclick = (e) => { 
+            const pos = getPos(e);
+            const idx = getHitTextIdx(pos.x, pos.y);
+            if (idx !== -1) { texts.splice(idx, 1); render(); saveState(); }
+        };
+
+        function getPos(e) {
+            const rect = canvas.getBoundingClientRect();
+            let clientX, clientY;
+            if (e.touches && e.touches.length > 0) {
+                if (e.touches.length === 2) {
+                    clientX = (e.touches[0].clientX + e.touches[1].clientX) / 2;
+                    clientY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+                } else {
+                    clientX = e.touches[0].clientX; clientY = e.touches[0].clientY;
+                }
+            } else {
+                clientX = e.clientX; clientY = e.clientY;
+            }
+            return { 
+                x: Math.floor((clientX - rect.left) * (canvas.width / rect.width)), 
+                y: Math.floor((clientY - rect.top) * (canvas.height / rect.height)) 
+            };
+        }
+
+        function magicErase(startX, startY) {
+            if (!baseImage) return;
+            const data = baseImage.data, w = baseImage.width, h = baseImage.height;
+            const i = (startY * w + startX) * 4;
+            if (i < 0 || i >= data.length || data[i+3] === 0) return;
+            const sR = data[i], sG = data[i+1], sB = data[i+2];
+            const stack = [[startX, startY]], visited = new Uint8Array(w * h);
+            while (stack.length) {
+                const [cx, cy] = stack.pop();
+                const idx = (cy * w + cx) * 4;
+                if (cx<0 || cx>=w || cy<0 || cy>=h || visited[cy*w+cx] || data[idx+3]===0) continue;
+                if (Math.abs(data[idx]-sR) + Math.abs(data[idx+1]-sG) + Math.abs(data[idx+2]-sB) < 35) {
+                    data[idx+3] = 0; visited[cy*w+cx] = 1;
+                    stack.push([cx+1, cy], [cx-1, cy], [cx, cy+1], [cx, cy-1]);
+                }
+            }
+            render(); saveState();
+        }
+
+        function saveState() {
+            history.push({ img: new ImageData(new Uint8ClampedArray(baseImage.data), baseImage.width, baseImage.height), txt: JSON.parse(JSON.stringify(texts)) });
+            if (history.length > 20) history.shift();
+            redoStack = []; updateBtn();
+        }
+        function undo() { if (history.length > 1) { redoStack.push(history.pop()); restore(history[history.length-1]); } }
+        function redo() { if (redoStack.length > 0) { const s = redoStack.pop(); history.push(s); restore(s); } }
+        function restore(s) {
+            baseImage = new ImageData(new Uint8ClampedArray(s.img.data), s.img.width, s.img.height);
+            canvas.width = baseImage.width; canvas.height = baseImage.height;
+            texts = JSON.parse(JSON.stringify(s.txt)); render(); updateBtn();
+        }
+        function updateBtn() { 
+            document.getElementById('undoBtn').disabled = history.length <= 1; 
+            document.getElementById('redoBtn').disabled = redoStack.length === 0;
+        }
+        function save() { const a = document.createElement('a'); a.download = 'line_320.png'; a.href = canvas.toDataURL(); a.click(); }
+    </script>
+</body>
+</html>
